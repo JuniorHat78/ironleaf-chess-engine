@@ -525,6 +525,17 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool pv_node, boo
         // Checked nodes are extended once on entry above. Extending the checking move
         // as well would double-extend forcing sequences and can make depth grow.
         const int new_depth = depth - 1;
+
+        if (!pv_node && !checked && quiet && !gives_check && legal_moves > 1
+            && alpha > -MATE_THRESHOLD && alpha < MATE_THRESHOLD) {
+            const int late_move_limit = 3 + depth * depth;
+            const bool late_move_prune = depth <= 3 && legal_moves > late_move_limit;
+            const bool futile = depth <= 3 && static_eval + 105 * depth <= alpha;
+            if (late_move_prune || futile) {
+                board_.undo_move(move, undo);
+                continue;
+            }
+        }
         int score;
 
         if (legal_moves == 1) {
