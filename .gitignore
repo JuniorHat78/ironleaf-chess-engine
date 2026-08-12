@@ -1,0 +1,10 @@
+# The supplied reference engine is intentionally preserved outside Git.
+/stockfish-windows-x86-64-avx2.exe
+
+# Generated files
+/build/
+/results/
+/.venv/
+__pycache__/
+*.pyc
+
