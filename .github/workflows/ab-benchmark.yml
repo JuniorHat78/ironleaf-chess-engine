@@ -1,6 +1,9 @@
 name: Candidate versus baseline
 
 on:
+  push:
+    branches:
+      - agent/cloud-benchmark
   workflow_dispatch:
     inputs:
       baseline_ref:
@@ -29,6 +32,7 @@ permissions:
 
 jobs:
   match:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ab]')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -46,7 +50,7 @@ jobs:
       - name: Check out baseline
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.baseline_ref }}
+          ref: ${{ inputs.baseline_ref || 'master' }}
           path: baseline
 
       - name: Set up Python
@@ -76,9 +80,9 @@ jobs:
       - name: Run paired A/B shard
         shell: bash
         env:
-          PAIRS: ${{ inputs.pairs_per_shard }}
-          MOVETIME: ${{ inputs.movetime_ms }}
-          MAX_PLIES: ${{ inputs.max_plies }}
+          PAIRS: ${{ inputs.pairs_per_shard || '4' }}
+          MOVETIME: ${{ inputs.movetime_ms || '75' }}
+          MAX_PLIES: ${{ inputs.max_plies || '220' }}
           SHARD: ${{ matrix.shard }}
         run: |
           games=$((PAIRS * 2))
@@ -87,7 +91,7 @@ jobs:
             --bot candidate/build/ironleaf \
             --stockfish baseline/build/ironleaf \
             --generic-opponent \
-            --opponent-name "Ironleaf baseline (${{ inputs.baseline_ref }})" \
+            --opponent-name "Ironleaf baseline (${{ inputs.baseline_ref || 'master' }})" \
             --games-per-level "$games" \
             --movetime-ms "$MOVETIME" \
             --max-plies "$MAX_PLIES" \
