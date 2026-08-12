@@ -406,8 +406,6 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool pv_node, boo
     Move best_move{};
     int best_score = -INF;
     int legal_moves = 0;
-    std::array<Move, 256> searched_quiets{};
-    int quiet_count = 0;
 
     for (Move move : moves) {
         Undo undo;
@@ -448,9 +446,6 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool pv_node, boo
         board_.undo_move(move, undo);
         if (stopped_) return 0;
 
-        if (quiet && quiet_count < int(searched_quiets.size()))
-            searched_quiets[quiet_count++] = move;
-
         if (score > best_score) {
             best_score = score;
             best_move = move;
@@ -467,14 +462,9 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool pv_node, boo
                         killers_[ply][1] = killers_[ply][0];
                         killers_[ply][0] = move;
                     }
-                    const int bonus = std::min(2000, 32 * depth * depth);
-                    auto update_history = [&](Move history_move, int value) {
-                        int& entry = history_[us][history_move.from()][history_move.to()];
-                        entry += value - entry * std::abs(value) / 16384;
-                    };
-                    update_history(move, bonus);
-                    for (int index = 0; index + 1 < quiet_count; ++index)
-                        update_history(searched_quiets[index], -bonus / 2);
+                    int& hist = history_[us][move.from()][move.to()];
+                    hist += depth * depth;
+                    if (hist > 16000) hist /= 2;
                 }
                 break;
             }
