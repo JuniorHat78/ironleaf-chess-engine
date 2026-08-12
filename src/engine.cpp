@@ -89,34 +89,46 @@ bool is_passed_pawn(const Board& board, Color color, int square) {
     return true;
 }
 
-int evaluate_side(const Board& board, Color color, bool endgame_component) {
+int evaluate_pawns(const Board& board, Color color, bool endgame_component) {
+    int score = 0;
+    const Color enemy = ~color;
+    const Bitboard own_pawns = board.pieces(color, PAWN);
+    Bitboard pawns = own_pawns;
+    while (pawns) {
+        const int square = pop_lsb(pawns);
+        const int file = file_of(square);
+        const int rr = relative_rank(color, square);
+        score += endgame_component ? EG_VALUE[PAWN] : MG_VALUE[PAWN];
+        score += psqt(PAWN, color, square, endgame_component);
+        const Bitboard file_mask = 0x0101010101010101ULL << file;
+        if (popcount(own_pawns & file_mask) > 1) score -= endgame_component ? 10 : 14;
+        const Bitboard adjacent = (file > 0 ? (0x0101010101010101ULL << (file - 1)) : 0)
+            | (file < 7 ? (0x0101010101010101ULL << (file + 1)) : 0);
+        if (!(own_pawns & adjacent)) score -= endgame_component ? 8 : 12;
+        if (is_passed_pawn(board, color, square)) {
+            constexpr int mg_bonus[8] = {0, 4, 10, 20, 36, 62, 105, 0};
+            constexpr int eg_bonus[8] = {0, 8, 18, 36, 68, 115, 190, 0};
+            score += endgame_component ? eg_bonus[rr] : mg_bonus[rr];
+        }
+        if (PAWN_ATTACKS[enemy][square] & own_pawns) score += endgame_component ? 8 : 10;
+    }
+    return score;
+}
+
+int evaluate_pieces(const Board& board, Color color, bool endgame_component) {
     int score = 0;
     const Color enemy = ~color;
     const Bitboard own_pawns = board.pieces(color, PAWN);
     const Bitboard enemy_pawns = board.pieces(enemy, PAWN);
 
-    for (PieceType pt : {PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING}) {
+    for (PieceType pt : {KNIGHT, BISHOP, ROOK, QUEEN, KING}) {
         Bitboard pieces = board.pieces(color, pt);
         while (pieces) {
             const int square = pop_lsb(pieces);
-            score += (endgame_component ? EG_VALUE[pt] : MG_VALUE[pt]);
+            score += endgame_component ? EG_VALUE[pt] : MG_VALUE[pt];
             score += psqt(pt, color, square, endgame_component);
 
-            if (pt == PAWN) {
-                const int file = file_of(square);
-                const int rr = relative_rank(color, square);
-                const Bitboard file_mask = 0x0101010101010101ULL << file;
-                if (popcount(own_pawns & file_mask) > 1) score -= endgame_component ? 10 : 14;
-                const Bitboard adjacent = (file > 0 ? (0x0101010101010101ULL << (file - 1)) : 0)
-                    | (file < 7 ? (0x0101010101010101ULL << (file + 1)) : 0);
-                if (!(own_pawns & adjacent)) score -= endgame_component ? 8 : 12;
-                if (is_passed_pawn(board, color, square)) {
-                    constexpr int mg_bonus[8] = {0, 4, 10, 20, 36, 62, 105, 0};
-                    constexpr int eg_bonus[8] = {0, 8, 18, 36, 68, 115, 190, 0};
-                    score += endgame_component ? eg_bonus[rr] : mg_bonus[rr];
-                }
-                if (PAWN_ATTACKS[enemy][square] & own_pawns) score += endgame_component ? 8 : 10;
-            } else if (pt == KNIGHT) {
+            if (pt == KNIGHT) {
                 score += popcount(KNIGHT_ATTACKS[square] & ~board.occupied(color))
                     * (endgame_component ? 3 : 4);
             } else if (pt == BISHOP) {
@@ -158,13 +170,17 @@ Searcher::Searcher() { set_hash_size(64); }
 void Searcher::set_hash_size(std::size_t megabytes) {
     const std::size_t bytes = std::max<std::size_t>(1, megabytes) * 1024ULL * 1024ULL;
     const std::size_t eval_bytes = bytes / 8;
-    table_.assign(std::max<std::size_t>(1, (bytes - eval_bytes) / sizeof(TTEntry)), TTEntry{});
+    const std::size_t pawn_bytes = bytes / 32;
+    table_.assign(std::max<std::size_t>(1, (bytes - eval_bytes - pawn_bytes) / sizeof(TTEntry)),
+                  TTEntry{});
     eval_table_.assign(std::max<std::size_t>(1, eval_bytes / sizeof(EvalEntry)), EvalEntry{});
+    pawn_table_.assign(std::max<std::size_t>(1, pawn_bytes / sizeof(PawnEntry)), PawnEntry{});
 }
 
 void Searcher::clear() {
     std::fill(table_.begin(), table_.end(), TTEntry{});
     std::fill(eval_table_.begin(), eval_table_.end(), EvalEntry{});
+    std::fill(pawn_table_.begin(), pawn_table_.end(), PawnEntry{});
     for (auto& color : history_)
         for (auto& from : color) from.fill(0);
     for (auto& pair : killers_) pair = {};
@@ -179,8 +195,22 @@ int Searcher::evaluate(const Board& board) const {
             phase += PHASE_WEIGHT[pt] * popcount(board.pieces(c, pt));
     phase = std::min(24, phase);
 
-    const int mg = evaluate_side(board, WHITE, false) - evaluate_side(board, BLACK, false);
-    const int eg = evaluate_side(board, WHITE, true) - evaluate_side(board, BLACK, true);
+    std::uint64_t pawn_key = board.pieces(WHITE, PAWN) * 0x9E3779B97F4A7C15ULL
+        ^ board.pieces(BLACK, PAWN) * 0xD6E8FEB86659FD93ULL;
+    pawn_key ^= pawn_key >> 29;
+    PawnEntry& pawns = pawn_table_[pawn_key % pawn_table_.size()];
+    if (pawns.key != pawn_key) {
+        pawns.key = pawn_key;
+        pawns.mg_score = std::int16_t(evaluate_pawns(board, WHITE, false)
+                                      - evaluate_pawns(board, BLACK, false));
+        pawns.eg_score = std::int16_t(evaluate_pawns(board, WHITE, true)
+                                      - evaluate_pawns(board, BLACK, true));
+    }
+
+    const int mg = pawns.mg_score + evaluate_pieces(board, WHITE, false)
+        - evaluate_pieces(board, BLACK, false);
+    const int eg = pawns.eg_score + evaluate_pieces(board, WHITE, true)
+        - evaluate_pieces(board, BLACK, true);
     int score = (mg * phase + eg * (24 - phase)) / 24;
     score += board.side_to_move() == WHITE ? 12 : -12;
     return board.side_to_move() == WHITE ? score : -score;

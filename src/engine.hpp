@@ -67,10 +67,17 @@ private:
         std::int16_t score = 0;
     };
 
+    struct PawnEntry {
+        std::uint64_t key = 0;
+        std::int16_t mg_score = 0;
+        std::int16_t eg_score = 0;
+    };
+
     Board board_;
     SearchLimits limits_;
     std::vector<TTEntry> table_;
     std::vector<EvalEntry> eval_table_;
+    mutable std::vector<PawnEntry> pawn_table_;
     std::atomic<bool> stop_requested_{false};
     bool stopped_ = false;
     std::uint64_t nodes_ = 0;
