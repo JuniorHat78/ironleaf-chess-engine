@@ -59,8 +59,10 @@ def main() -> int:
     for record in records:
         if record.get("level") is not None:
             key = f"skill_{record['level']}"
-        else:
+        elif record.get("elo") is not None:
             key = f"elo_{record['elo']}"
+        else:
+            key = "generic"
         groups[key].append(record)
 
     combined = {key: summarize(group) for key, group in sorted(groups.items())}
@@ -76,6 +78,8 @@ def main() -> int:
     ]
     for key, summary in combined.items():
         label = key.replace("skill_", "Skill ").replace("elo_", "Elo ")
+        if label == "generic":
+            label = "Candidate vs baseline"
         wdl = f"{summary['wins']}-{summary['draws']}-{summary['losses']}"
         interval = f"{summary['elo_95_percent'][0]:+.0f} to {summary['elo_95_percent'][1]:+.0f}"
         lines.append(

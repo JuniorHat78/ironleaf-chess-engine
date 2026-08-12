@@ -1,0 +1,130 @@
+name: Candidate versus baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_ref:
+        description: Git ref for the baseline engine
+        required: true
+        default: "master"
+        type: string
+      pairs_per_shard:
+        description: Paired openings per shard
+        required: true
+        default: "4"
+        type: string
+      movetime_ms:
+        description: Time per move for both engines
+        required: true
+        default: "75"
+        type: string
+      max_plies:
+        description: Draw-adjudication ply cap
+        required: true
+        default: "220"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  match:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0, 1, 2, 3]
+
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@v7
+        with:
+          path: candidate
+
+      - name: Check out baseline
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.baseline_ref }}
+          path: baseline
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: candidate/requirements.txt
+
+      - name: Build both engines
+        shell: bash
+        run: |
+          mkdir -p candidate/build baseline/build
+          for tree in candidate baseline; do
+            g++ -std=c++20 -Wall -Wextra -Wpedantic -O3 -DNDEBUG \
+              -march=x86-64-v3 -flto -pthread -I"$tree/src" \
+              "$tree/src/chess.cpp" "$tree/src/engine.cpp" "$tree/src/main.cpp" \
+              -o "$tree/build/ironleaf"
+          done
+
+      - name: Verify candidate rules
+        run: candidate/build/ironleaf --selftest
+
+      - name: Install referee dependency
+        run: python -m pip install --disable-pip-version-check -r candidate/requirements.txt
+
+      - name: Run paired A/B shard
+        shell: bash
+        env:
+          PAIRS: ${{ inputs.pairs_per_shard }}
+          MOVETIME: ${{ inputs.movetime_ms }}
+          MAX_PLIES: ${{ inputs.max_plies }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          games=$((PAIRS * 2))
+          offset=$((SHARD * PAIRS))
+          python candidate/tools/benchmark.py \
+            --bot candidate/build/ironleaf \
+            --stockfish baseline/build/ironleaf \
+            --generic-opponent \
+            --opponent-name "Ironleaf baseline (${{ inputs.baseline_ref }})" \
+            --games-per-level "$games" \
+            --movetime-ms "$MOVETIME" \
+            --max-plies "$MAX_PLIES" \
+            --opening-offset "$offset" \
+            --output "candidate/results/shard-$SHARD"
+
+      - name: Upload shard
+        uses: actions/upload-artifact@v7
+        with:
+          name: ab-shard-${{ matrix.shard }}
+          path: candidate/results/shard-${{ matrix.shard }}
+          retention-days: 14
+
+  combine:
+    if: always() && needs.match.result == 'success'
+    needs: match
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@v7
+
+      - name: Download shards
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ab-shard-*
+          path: downloaded-results
+
+      - name: Combine A/B report
+        run: |
+          python tools/summarize_results.py downloaded-results --output combined-results
+          cat combined-results/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload combined report
+        uses: actions/upload-artifact@v7
+        with:
+          name: ab-combined
+          path: combined-results
+          retention-days: 14

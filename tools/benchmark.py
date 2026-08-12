@@ -274,6 +274,7 @@ def play_game(
     level: int | None,
     elo: int | None,
     game_number: int,
+    opponent_name: str,
 ) -> tuple[GameRecord, chess.pgn.Game]:
     board = opening_board(opening_moves)
     initial_plies = board.ply()
@@ -282,8 +283,8 @@ def play_game(
     game.headers["Site"] = "Local"
     game.headers["Date"] = datetime.now().strftime("%Y.%m.%d")
     game.headers["Round"] = str(game_number)
-    game.headers["White"] = "Ironleaf" if bot_color == chess.WHITE else "Stockfish 17.1"
-    game.headers["Black"] = "Ironleaf" if bot_color == chess.BLACK else "Stockfish 17.1"
+    game.headers["White"] = "Ironleaf candidate" if bot_color == chess.WHITE else opponent_name
+    game.headers["Black"] = "Ironleaf candidate" if bot_color == chess.BLACK else opponent_name
     game.headers["Opening"] = opening_name
     game.headers["StockfishSkill"] = str(level) if level is not None else "Elo mode"
     if elo is not None:
@@ -414,6 +415,8 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--skills", type=parse_integer_list, default=[0, 4, 8, 12, 16, 20])
     mode.add_argument("--elos", type=parse_integer_list)
+    mode.add_argument("--generic-opponent", action="store_true")
+    parser.add_argument("--opponent-name", default="Stockfish 17.1")
     parser.add_argument("--games-per-level", type=int, default=4)
     parser.add_argument("--movetime-ms", type=int, default=100)
     parser.add_argument("--max-plies", type=int, default=220)
@@ -434,9 +437,12 @@ def main() -> int:
 
     output = args.output or ROOT / "results" / datetime.now().strftime("%Y%m%d-%H%M%S")
     output.mkdir(parents=True, exist_ok=False)
-    levels: list[tuple[int | None, int | None]] = (
-        [(None, elo) for elo in args.elos] if args.elos else [(skill, None) for skill in args.skills]
-    )
+    if args.generic_opponent:
+        levels: list[tuple[int | None, int | None]] = [(None, None)]
+    elif args.elos:
+        levels = [(None, elo) for elo in args.elos]
+    else:
+        levels = [(skill, None) for skill in args.skills]
 
     manifest: dict[str, Any] = {
         "created_utc": datetime.now(timezone.utc).isoformat(),
@@ -474,12 +480,13 @@ def main() -> int:
                         raise ValueError(f"Stockfish skill outside 0..20: {level}")
                     stockfish.configure({"UCI_LimitStrength": False, "Skill Level": level})
                     label = f"skill {level}"
-                else:
-                    assert target_elo is not None
+                elif target_elo is not None:
                     if not 1320 <= target_elo <= 3190:
                         raise ValueError(f"Stockfish Elo outside 1320..3190: {target_elo}")
                     stockfish.configure({"UCI_LimitStrength": True, "UCI_Elo": target_elo})
                     label = f"Elo {target_elo}"
+                else:
+                    label = args.opponent_name
 
                 level_records: list[GameRecord] = []
                 pairs = args.games_per_level // 2
@@ -502,6 +509,7 @@ def main() -> int:
                             level=level,
                             elo=target_elo,
                             game_number=game_number,
+                            opponent_name=args.opponent_name,
                         )
                         level_records.append(record)
                         all_records.append(record)
@@ -532,7 +540,8 @@ def main() -> int:
 
     summaries: dict[str, Any] = {}
     for level, target_elo in levels:
-        key = f"skill_{level}" if level is not None else f"elo_{target_elo}"
+        key = (f"skill_{level}" if level is not None else
+               (f"elo_{target_elo}" if target_elo is not None else "generic"))
         subset = [r for r in all_records if r.level == level and r.elo == target_elo]
         summaries[key] = summarize(subset)
     (output / "summary.json").write_text(json.dumps(summaries, indent=2), encoding="utf-8")
