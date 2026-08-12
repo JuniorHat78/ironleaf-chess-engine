@@ -82,6 +82,8 @@ private:
     int root_score_ = 0;
 
     std::array<std::array<Move, 2>, MAX_PLY> killers_{};
+    std::array<std::array<Move, 64>, 64> countermoves_{};
+    std::array<Move, MAX_PLY> path_moves_{};
     std::array<std::array<std::array<int, 64>, 64>, COLOR_NB> history_{};
 
     int negamax(int depth, int ply, int alpha, int beta, bool pv_node, bool allow_null);

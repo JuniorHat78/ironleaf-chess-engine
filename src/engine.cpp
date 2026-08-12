@@ -273,6 +273,8 @@ void Searcher::clear() {
     for (auto& color : history_)
         for (auto& from : color) from.fill(0);
     for (auto& pair : killers_) pair = {};
+    for (auto& from : countermoves_) from.fill(Move{});
+    path_moves_.fill(Move{});
 }
 
 void Searcher::stop() { stop_requested_.store(true, std::memory_order_relaxed); }
@@ -389,6 +391,10 @@ int Searcher::move_order_score(Move move, Move tt_move, int ply) const {
     if (ply < MAX_PLY) {
         if (move == killers_[ply][0]) return 800'000;
         if (move == killers_[ply][1]) return 790'000;
+        if (ply > 0) {
+            const Move previous = path_moves_[ply - 1];
+            if (previous && move == countermoves_[previous.from()][previous.to()]) return 780'000;
+        }
     }
     return history_[board_.side_to_move()][move.from()][move.to()];
 }
@@ -443,6 +449,7 @@ int Searcher::quiescence(int ply, int alpha, int beta) {
             continue;
         }
         ++legal;
+        path_moves_[ply] = move;
         const int score = -quiescence(ply + 1, -beta, -alpha);
         board_.undo_move(move, undo);
         if (stopped_) return 0;
@@ -496,6 +503,7 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool pv_node, boo
             && has_non_pawn_material(board_.side_to_move())) {
             Undo undo;
             board_.make_null_move(undo);
+            path_moves_[ply] = Move{};
             const int reduction = 2 + depth / 4 + std::min(2, std::max(0, (static_eval - beta) / 180));
             const int score = -negamax(depth - 1 - reduction, ply + 1, -beta, -beta + 1, false, false);
             board_.undo_null_move(undo);
@@ -520,6 +528,7 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool pv_node, boo
             continue;
         }
         ++legal_moves;
+        path_moves_[ply] = move;
         const bool gives_check = board_.in_check(board_.side_to_move());
         const bool quiet = !move.is_capture() && !move.promotion();
         // Checked nodes are extended once on entry above. Extending the checking move
@@ -567,6 +576,10 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool pv_node, boo
                         killers_[ply][1] = killers_[ply][0];
                         killers_[ply][0] = move;
                     }
+                    if (ply > 0) {
+                        const Move previous = path_moves_[ply - 1];
+                        if (previous) countermoves_[previous.from()][previous.to()] = move;
+                    }
                     int& hist = history_[us][move.from()][move.to()];
                     hist += depth * depth;
                     if (hist > 16000) hist /= 2;
@@ -609,6 +622,7 @@ SearchResult Searcher::search(Board position, const SearchLimits& limits,
     stop_requested_.store(false, std::memory_order_relaxed);
     stopped_ = false;
     nodes_ = 0;
+    path_moves_.fill(Move{});
     root_best_ = Move{};
     root_score_ = 0;
     start_time_ = std::chrono::steady_clock::now();
