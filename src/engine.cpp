@@ -417,33 +417,17 @@ int Searcher::quiescence(int ply, int alpha, int beta) {
     if (board_.halfmove_clock() >= 100 || board_.repetition_count() >= 2
         || board_.is_insufficient_material()) return 0;
 
-    const std::uint64_t position_key = board_.key();
-    const int original_alpha = alpha;
-    Move tt_move{};
-    if (TTEntry* entry = probe(position_key)) {
-        tt_move = Move(entry->move);
-        if (entry->depth >= 0) {
-            const int tt_score = score_from_tt(entry->score, ply);
-            const Bound bound = Bound(entry->flags & 3);
-            if (bound == BOUND_EXACT || (bound == BOUND_LOWER && tt_score >= beta)
-                || (bound == BOUND_UPPER && tt_score <= alpha)) return tt_score;
-        }
-    }
-
     const bool checked = board_.in_check(board_.side_to_move());
     int best = -INF;
     if (!checked) {
         best = cached_evaluate();
-        if (best >= beta) {
-            store(position_key, Move{}, 0, best, BOUND_LOWER, ply);
-            return best;
-        }
+        if (best >= beta) return best;
         if (best > alpha) alpha = best;
     }
 
     MoveList moves;
     board_.generate_pseudo_legal(moves, checked ? GenMode::ALL : GenMode::TACTICAL);
-    score_moves(moves, tt_move, ply);
+    score_moves(moves, Move{}, ply);
     const Color us = board_.side_to_move();
     int legal = 0;
     for (Move move : moves) {
@@ -465,21 +449,11 @@ int Searcher::quiescence(int ply, int alpha, int beta) {
         if (score > best) best = score;
         if (score > alpha) {
             alpha = score;
-            if (alpha >= beta) {
-                store(position_key, move, 0, alpha, BOUND_LOWER, ply);
-                return alpha;
-            }
+            if (alpha >= beta) return alpha;
         }
     }
-    if (checked && legal == 0) {
-        const int mate_score = -MATE + ply;
-        store(position_key, Move{}, 0, mate_score, BOUND_EXACT, ply);
-        return mate_score;
-    }
-    const int result = best == -INF ? alpha : best;
-    store(position_key, Move{}, 0, result,
-          result > original_alpha ? BOUND_EXACT : BOUND_UPPER, ply);
-    return result;
+    if (checked && legal == 0) return -MATE + ply;
+    return best == -INF ? alpha : best;
 }
 
 int Searcher::negamax(int depth, int ply, int alpha, int beta, bool pv_node, bool allow_null) {
