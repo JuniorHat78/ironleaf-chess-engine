@@ -252,34 +252,6 @@ int evaluate_side(const Board& board, Color color, bool endgame_component) {
                 && board.piece_at(r * 8 + f) == make_piece(color, PAWN)) ++shield;
         }
         score += shield * 14;
-
-        for (int df = -1; df <= 1; ++df) {
-            const int file = kf + df;
-            if (unsigned(file) >= 8U) continue;
-            const Bitboard file_mask = 0x0101010101010101ULL << file;
-            if (!(own_pawns & file_mask)) {
-                score -= 11;
-                if (!(enemy_pawns & file_mask)) score -= 7;
-            }
-        }
-
-        Bitboard enemy_pawn_attacks = 0;
-        Bitboard pawns = enemy_pawns;
-        while (pawns) {
-            const int pawn = pop_lsb(pawns);
-            enemy_pawn_attacks |= PAWN_ATTACKS[enemy][pawn];
-            if (std::abs(file_of(pawn) - kf) <= 1) {
-                const int advance = relative_rank(enemy, pawn);
-                score -= std::max(0, advance - 2) * 4;
-            }
-        }
-        const Bitboard king_ring = KING_ATTACKS[king];
-        score -= 9 * popcount(enemy_pawn_attacks & king_ring);
-
-        Bitboard enemy_knight_attacks = 0;
-        Bitboard knights = board.pieces(enemy, KNIGHT);
-        while (knights) enemy_knight_attacks |= KNIGHT_ATTACKS[pop_lsb(knights)];
-        score -= 6 * popcount(enemy_knight_attacks & king_ring);
     }
     return score;
 }
