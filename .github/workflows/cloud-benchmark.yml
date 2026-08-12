@@ -1,0 +1,133 @@
+name: Stockfish strength ladder
+
+on:
+  workflow_dispatch:
+    inputs:
+      skills:
+        description: Comma-separated Stockfish skill levels (0 through 20)
+        required: true
+        default: "0,4,8,12,16,20"
+        type: string
+      pairs_per_shard:
+        description: Paired openings per level in each of four shards
+        required: true
+        default: "2"
+        type: string
+      movetime_ms:
+        description: Time per move for each engine, in milliseconds
+        required: true
+        default: "100"
+        type: string
+      max_plies:
+        description: Draw-adjudication ply cap
+        required: true
+        default: "220"
+        type: string
+  push:
+    branches:
+      - agent/cloud-benchmark
+
+permissions:
+  contents: read
+
+jobs:
+  match:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[benchmark]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0, 1, 2, 3]
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Build optimized engine
+        run: |
+          mkdir -p build
+          g++ -std=c++20 -Wall -Wextra -Wpedantic -O3 -DNDEBUG \
+            -march=x86-64-v3 -flto -pthread -Isrc \
+            src/chess.cpp src/engine.cpp src/main.cpp -o build/ironleaf
+
+      - name: Install referee dependency
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Download official Stockfish 17.1
+        shell: bash
+        run: |
+          curl --fail --location --retry 3 \
+            --output stockfish.tar \
+            https://github.com/official-stockfish/Stockfish/releases/download/sf_17.1/stockfish-ubuntu-x86-64-avx2.tar
+          mkdir -p external
+          tar -xf stockfish.tar -C external
+          stockfish_path="$(find external -type f -name 'stockfish-ubuntu-x86-64-avx2' | head -n 1)"
+          test -n "$stockfish_path"
+          chmod +x "$stockfish_path"
+          echo "STOCKFISH_PATH=$PWD/$stockfish_path" >> "$GITHUB_ENV"
+
+      - name: Run paired match shard
+        shell: bash
+        env:
+          # Push-triggered development runs are deliberately much smaller than a
+          # manually dispatched final ladder.
+          INPUT_SKILLS: ${{ inputs.skills || '0,4,8' }}
+          INPUT_PAIRS: ${{ inputs.pairs_per_shard || '1' }}
+          INPUT_MOVETIME: ${{ inputs.movetime_ms || '50' }}
+          INPUT_MAX_PLIES: ${{ inputs.max_plies || '180' }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          games_per_level=$((INPUT_PAIRS * 2))
+          opening_offset=$((SHARD * INPUT_PAIRS))
+          python tools/benchmark.py \
+            --bot build/ironleaf \
+            --stockfish "$STOCKFISH_PATH" \
+            --skills "$INPUT_SKILLS" \
+            --games-per-level "$games_per_level" \
+            --movetime-ms "$INPUT_MOVETIME" \
+            --max-plies "$INPUT_MAX_PLIES" \
+            --opening-offset "$opening_offset" \
+            --output "results/shard-$SHARD"
+
+      - name: Upload shard results
+        uses: actions/upload-artifact@v7
+        with:
+          name: match-shard-${{ matrix.shard }}
+          path: results/shard-${{ matrix.shard }}
+          retention-days: 30
+
+  combine:
+    if: always() && needs.match.result == 'success'
+    needs: match
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Download completed shards
+        uses: actions/download-artifact@v8
+        with:
+          pattern: match-shard-*
+          path: downloaded-results
+
+      - name: Build combined report
+        run: |
+          python tools/summarize_results.py downloaded-results --output combined-results
+          cat combined-results/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload combined report
+        uses: actions/upload-artifact@v7
+        with:
+          name: combined-benchmark
+          path: combined-results
+          retention-days: 30

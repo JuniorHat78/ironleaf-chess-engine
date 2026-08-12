@@ -404,8 +404,9 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool pv_node, boo
         ++legal_moves;
         const bool gives_check = board_.in_check(board_.side_to_move());
         const bool quiet = !move.is_capture() && !move.promotion();
-        const int extension = gives_check && depth <= 8 ? 1 : 0;
-        const int new_depth = depth - 1 + extension;
+        // Checked nodes are extended once on entry above. Extending the checking move
+        // as well would double-extend forcing sequences and can make depth grow.
+        const int new_depth = depth - 1;
         int score;
 
         if (legal_moves == 1) {
@@ -556,4 +557,3 @@ SearchResult Searcher::search(Board position, const SearchLimits& limits,
 }
 
 } // namespace ironleaf
-

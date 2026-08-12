@@ -78,17 +78,23 @@ class UciProcess:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--ironleaf", type=Path, default=IRONLEAF)
+    parser.add_argument("--stockfish", type=Path, default=STOCKFISH)
     parser.add_argument("--positions", type=int, default=24)
     parser.add_argument("--depth", type=int, default=3)
     parser.add_argument("--seed", type=int, default=20260812)
     args = parser.parse_args()
 
-    if not IRONLEAF.exists():
-        raise SystemExit("Build Ironleaf first with ./build.ps1")
+    ironleaf_path = args.ironleaf.resolve()
+    stockfish_path = args.stockfish.resolve()
+    if not ironleaf_path.exists():
+        raise SystemExit(f"Ironleaf executable not found: {ironleaf_path}")
+    if not stockfish_path.exists():
+        raise SystemExit(f"Stockfish executable not found: {stockfish_path}")
 
     rng = random.Random(args.seed)
-    ironleaf = UciProcess(IRONLEAF)
-    stockfish = UciProcess(STOCKFISH)
+    ironleaf = UciProcess(ironleaf_path)
+    stockfish = UciProcess(stockfish_path)
     moves: list[str] = []
     try:
         for index in range(args.positions):
