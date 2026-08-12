@@ -157,11 +157,14 @@ Searcher::Searcher() { set_hash_size(64); }
 
 void Searcher::set_hash_size(std::size_t megabytes) {
     const std::size_t bytes = std::max<std::size_t>(1, megabytes) * 1024ULL * 1024ULL;
-    table_.assign(std::max<std::size_t>(1, bytes / sizeof(TTEntry)), TTEntry{});
+    const std::size_t eval_bytes = bytes / 8;
+    table_.assign(std::max<std::size_t>(1, (bytes - eval_bytes) / sizeof(TTEntry)), TTEntry{});
+    eval_table_.assign(std::max<std::size_t>(1, eval_bytes / sizeof(EvalEntry)), EvalEntry{});
 }
 
 void Searcher::clear() {
     std::fill(table_.begin(), table_.end(), TTEntry{});
+    std::fill(eval_table_.begin(), eval_table_.end(), EvalEntry{});
     for (auto& color : history_)
         for (auto& from : color) from.fill(0);
     for (auto& pair : killers_) pair = {};
@@ -181,6 +184,16 @@ int Searcher::evaluate(const Board& board) const {
     int score = (mg * phase + eg * (24 - phase)) / 24;
     score += board.side_to_move() == WHITE ? 12 : -12;
     return board.side_to_move() == WHITE ? score : -score;
+}
+
+int Searcher::cached_evaluate() {
+    if (eval_table_.empty()) return evaluate(board_);
+    EvalEntry& entry = eval_table_[board_.key() % eval_table_.size()];
+    if (entry.key == board_.key()) return entry.score;
+    const int score = evaluate(board_);
+    entry.key = board_.key();
+    entry.score = std::int16_t(std::clamp(score, -32767, 32767));
+    return score;
 }
 
 std::int64_t Searcher::elapsed_ms() const {
@@ -295,14 +308,14 @@ void Searcher::score_moves(MoveList& moves, Move tt_move, int ply) {
 int Searcher::quiescence(int ply, int alpha, int beta) {
     if ((nodes_ & 1023ULL) == 0 && should_stop()) return 0;
     ++nodes_;
-    if (ply >= MAX_PLY - 1) return evaluate(board_);
+    if (ply >= MAX_PLY - 1) return cached_evaluate();
     if (board_.halfmove_clock() >= 100 || board_.repetition_count() >= 2
         || board_.is_insufficient_material()) return 0;
 
     const bool checked = board_.in_check(board_.side_to_move());
     int best = -INF;
     if (!checked) {
-        best = evaluate(board_);
+        best = cached_evaluate();
         if (best >= beta) return best;
         if (best > alpha) alpha = best;
     }
@@ -341,7 +354,7 @@ int Searcher::quiescence(int ply, int alpha, int beta) {
 int Searcher::negamax(int depth, int ply, int alpha, int beta, bool pv_node, bool allow_null) {
     if ((nodes_ & 1023ULL) == 0 && should_stop()) return 0;
     ++nodes_;
-    if (ply >= MAX_PLY - 1) return evaluate(board_);
+    if (ply >= MAX_PLY - 1) return cached_evaluate();
     if (ply > 0 && (board_.halfmove_clock() >= 100 || board_.repetition_count() >= 2
                     || board_.is_insufficient_material())) return 0;
 
@@ -366,7 +379,7 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, bool pv_node, boo
     }
 
     const int original_alpha = alpha;
-    const int static_eval = evaluate(board_);
+    const int static_eval = cached_evaluate();
 
     if (!pv_node && !checked) {
         if (depth <= 6 && static_eval - 85 * depth >= beta) return static_eval;

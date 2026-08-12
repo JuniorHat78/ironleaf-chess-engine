@@ -62,9 +62,15 @@ private:
         std::uint8_t flags = 0;
     };
 
+    struct EvalEntry {
+        std::uint64_t key = 0;
+        std::int16_t score = 0;
+    };
+
     Board board_;
     SearchLimits limits_;
     std::vector<TTEntry> table_;
+    std::vector<EvalEntry> eval_table_;
     std::atomic<bool> stop_requested_{false};
     bool stopped_ = false;
     std::uint64_t nodes_ = 0;
@@ -80,6 +86,7 @@ private:
 
     int negamax(int depth, int ply, int alpha, int beta, bool pv_node, bool allow_null);
     int quiescence(int ply, int alpha, int beta);
+    int cached_evaluate();
     void score_moves(MoveList& moves, Move tt_move, int ply);
     [[nodiscard]] int move_order_score(Move move, Move tt_move, int ply) const;
     [[nodiscard]] bool has_non_pawn_material(Color side) const;

@@ -50,7 +50,7 @@ jobs:
       - name: Check out baseline
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.baseline_ref || 'master' }}
+          ref: ${{ inputs.baseline_ref || github.event.before }}
           path: baseline
 
       - name: Set up Python
@@ -91,7 +91,7 @@ jobs:
             --bot candidate/build/ironleaf \
             --stockfish baseline/build/ironleaf \
             --generic-opponent \
-            --opponent-name "Ironleaf baseline (${{ inputs.baseline_ref || 'master' }})" \
+            --opponent-name "Ironleaf baseline (${{ inputs.baseline_ref || github.event.before }})" \
             --games-per-level "$games" \
             --movetime-ms "$MOVETIME" \
             --max-plies "$MAX_PLIES" \

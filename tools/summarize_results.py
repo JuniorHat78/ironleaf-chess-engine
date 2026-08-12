@@ -21,6 +21,19 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
         margin = 0.0
     low, high = max(0.0, mean - margin), min(1.0, mean + margin)
 
+    candidate_moves = [
+        move for record in records for move in record.get("moves", [])
+        if move.get("side") == record.get("bot_color")
+    ]
+    opponent_moves = [
+        move for record in records for move in record.get("moves", [])
+        if move.get("side") != record.get("bot_color")
+    ]
+
+    def average(moves: list[dict[str, Any]], field: str) -> float | None:
+        values = [float(move[field]) for move in moves if move.get(field) is not None]
+        return round(sum(values) / len(values), 1) if values else None
+
     def elo(score: float) -> float:
         score = min(0.999, max(0.001, score))
         return 400.0 * math.log10(score / (1.0 - score))
@@ -36,6 +49,10 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
         "elo_95_percent": [round(elo(low), 1), round(elo(high), 1)],
         "forfeits": sum(record.get("error") is not None for record in records),
         "total_seconds": round(sum(float(record["duration_seconds"]) for record in records), 3),
+        "candidate_average_depth": average(candidate_moves, "depth"),
+        "opponent_average_depth": average(opponent_moves, "depth"),
+        "candidate_average_nodes": average(candidate_moves, "nodes"),
+        "opponent_average_nodes": average(opponent_moves, "nodes"),
     }
 
 
@@ -87,6 +104,17 @@ def main() -> int:
             f"{summary['estimated_elo_difference']:+.0f} | {interval} | {summary['forfeits']} |"
         )
     report = "\n".join(lines) + "\n"
+    report += "\n## Search effort\n\n"
+    report += "| Opponent | Candidate depth | Opponent depth | Candidate nodes/move | Opponent nodes/move |\n"
+    report += "|---|---:|---:|---:|---:|\n"
+    for key, summary in combined.items():
+        label = key.replace("skill_", "Skill ").replace("elo_", "Elo ")
+        if label == "generic":
+            label = "Candidate vs baseline"
+        report += (
+            f"| {label} | {summary['candidate_average_depth']} | {summary['opponent_average_depth']} | "
+            f"{summary['candidate_average_nodes']} | {summary['opponent_average_nodes']} |\n"
+        )
     (args.output / "report.md").write_text(report, encoding="utf-8")
     print(report)
     return 0
