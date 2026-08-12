@@ -66,4 +66,3 @@ jobs:
           name: search-benchmark
           path: build/bench.txt
           retention-days: 14
-
